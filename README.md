@@ -104,7 +104,7 @@ pip install -r requirement.txt
 
 2.修改main.py文件终端port串口并保存
 
-3.终端输入python main.py运行
+3.终端输入python main.py运行，不要加上sudo python，避免管理员权限导致音频录音写入异常。
 
 ```python
 from speechmanager import SpeechManager
@@ -148,6 +148,10 @@ if __name__ == "__main__":
 ![19](./Images/19.png)
 
 # 运行效果
+
+```
+python main.py
+```
 
 ![21](./Images/21.png)
 
