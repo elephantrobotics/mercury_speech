@@ -1,3 +1,5 @@
+import wave
+
 import pyaudio
 
 class PCMPlayer:
@@ -24,32 +26,30 @@ class PCMPlayer:
         播放指定的 PCM 文件
         :param filename: PCM 文件路径
         """
+        with open(filename, 'rb') as source:
+            header = source.read(12)
+            source.seek(0)
+            if header[:4] == b'RIFF' and header[8:12] == b'WAVE':
+                with wave.open(source, 'rb') as wav:
+                    self._play_stream(wav.readframes, 1024, wav.getframerate(),
+                                      wav.getnchannels(), wav.getsampwidth())
+            else:
+                self._play_stream(source.read, 1024 * self.channels * self.sampwidth,
+                                  self.framerate, self.channels, self.sampwidth)
+        print(f"Playback finished for file: {filename}")
+
+    def _play_stream(self, read, block_size, rate, channels, width):
+        stream = self.pa.open(format=self.pa.get_format_from_width(width),
+                              channels=channels, rate=rate, output=True)
         try:
-            with open(filename, 'rb') as pcm_file:
-                # 打开音频流
-                stream = self.pa.open(format=self.pa.get_format_from_width(self.sampwidth),
-                                      channels=self.channels,
-                                      rate=self.framerate,
-                                      output=True)
-
-                # 每次读取的帧数
-                chunk_size = 1024
-                data = pcm_file.read(chunk_size)
-
-                # 播放数据
-                while data:
-                    stream.write(data)
-                    data = pcm_file.read(chunk_size)
-
-                # 停止播放
-                stream.stop_stream()
-                stream.close()
-
-            print(f"Playback finished for file: {filename}")
-        except FileNotFoundError:
-            print(f"File {filename} not found.")
-        except Exception as e:
-            print(f"An error occurred during playback: {e}")
+            while True:
+                data = read(block_size)
+                if not data:
+                    break
+                stream.write(data)
+            stream.stop_stream()
+        finally:
+            stream.close()
 
     def __del__(self):
         # 当实例销毁时终止 PyAudio

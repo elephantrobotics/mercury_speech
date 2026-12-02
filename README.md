@@ -1,10 +1,8 @@
 # 代码流程
 
-离线唤醒——>录音——>在线语音听写——>在线语音合成——>播放音频
+默认流程为离线唤醒、录音 4 秒、回放录音。从项目根目录运行 `python3 scripts/main.py`，然后说出板上配置的唤醒词。本项目新版 M240 测试使用“你好水星”。
 
-代码运行流程：运行python脚本后，说出唤醒词（小微小微），听到唤醒词后开始录音（默认4s），生成.pcm的音频文件，然后将录音文件上传到科大讯飞在线端，并获取语音听写输出的文字。同时也将对话的文字上传到科大讯飞在线端，合成对话音频并播放出来。
-
-在线语音听写和在线语音合成功能服务需要自行申请。
+如需使用下方示例中的在线语音听写和合成功能，请自行申请科大讯飞服务并填写凭据。
 
 # 科大讯飞应用申请
 
@@ -67,7 +65,7 @@ SpeechManager 类用于管理语音相关的功能，包括语音唤醒、在线
 - APIKey: API 密钥，用于 API 授权。
 - Recognition_BusinessArgs: 在线语音识别的业务参数，用于指定识别的行为。
 - Synthesis_BusinessArgs: 在线语音合成的业务参数，用于指定合成的行为。
-- port: 串口端口号 (默认值为 '/dev/ttyACM0')，用于离线唤醒功能。
+- port: 串口端口号 (新版 M2 自动识别控制口，旧板默认 '/dev/ttyACM0')，用于离线唤醒功能。
 - baudrate: 串口的波特率 (默认值为 115200)，用于离线唤醒的串口通信。
 ```
 
@@ -89,8 +87,18 @@ sudo apt-get install portaudio19-dev python3-dev
 
 ```
 cd ~/mercury_speech/
-pip install -r requirement.txt
+pip install -r requirements.txt
 ```
+
+## 新版 M240 双路录音测试
+
+Jetson 需要 PyAudio、PySerial、PulseAudio、NumPy 和 Matplotlib。在项目根目录运行：
+
+```bash
+python3 test/compare_pcm.py --record --seconds 7
+```
+
+看到 `Recording` 后说话。脚本会在 `~/Downloads/` 下新建目录，保存六通道原始录音 `raw.pcm`、单声道 UAC 录音 `denoised.pcm` 和电平对比图 `dbfs.png`。两份 PCM 均为 16 kHz、16 位小端裸数据。
 
 # 代码示例
 
@@ -102,22 +110,21 @@ pip install -r requirement.txt
 
 ![20](./Images/20.png)
 
-2.修改main.py文件终端port串口并保存
+2.检查 `scripts/main.py` 中的 `port` 是否对应本机的控制串口。也可省略该参数，让 `SpeechManager` 自动选择。
 
-3.终端输入python main.py运行，不要加上sudo python，避免管理员权限导致音频录音写入异常。
+3.在项目根目录以普通用户运行 `python3 scripts/main.py`。以下示例另包含可选的云端调用。
 
 ```python
 from speechmanager import SpeechManager
 
 if __name__ == "__main__":
-    manager = SpeechManager(APPID='ea8d6b60', 
-                            APISecret='YjcyY2M4NDk0Y2Q4ODY2ZTMxYzk3Y2E3',
-                            APIKey='1bc296f114a83f3f37db4f8ab93837d4',
+    manager = SpeechManager(APPID='', # 根据实际情况填写科大讯飞的APPID、APIKey和APISecret
+                            APISecret='',
+                            APIKey='',
                             Recognition_BusinessArgs = {"domain": "iat", "language": "zh_cn", "accent": "mandarin", "vinfo":1,"vad_eos":10000},     #使用中文在线语音听写
                             # Recognition_BusinessArgs = {"domain": "iat", "language": "en_us", "accent": "mandarin", "vinfo":1,"vad_eos":10000},   #使用英文在线语音听写
                             Synthesis_BusinessArgs = {"aue": "raw", "auf": "audio/L16;rate=16000", "vcn": "xiaoyan", "tte": "utf8"},                #使用中文在线语音合成
                             # Synthesis_BusinessArgs = {"aue": "raw", "auf": "audio/L16;rate=16000", "vcn": "x4_enus_luna_assist", "tte": "utf8"},  #使用英文在线语音合成
-                            port = '/dev/ttyACM3',  # 根据实际情况调整串口名称
                             baudrate = 115200
                             )
 
@@ -129,8 +136,7 @@ if __name__ == "__main__":
             # 处理唤醒信息，例如打印
             # print(json.dumps(wakeup_info, indent=4))  # 打印抓取的JSON数据
             # print(f"Wakeup information: {wakeup_info}")
-            print(f"Result: {wakeup_info['content']['result']}")
-            print(f"Info: {wakeup_info['content']['info']}")
+            print(wakeup_info['content'])
 
             manager.start_recording(4,'/home/elephant/r818.pcm')  # 开始录音4s,并保存为r818.pcm音频文件(绝对路径)
 
@@ -150,7 +156,7 @@ if __name__ == "__main__":
 # 运行效果
 
 ```
-python main.py
+python3 scripts/main.py
 ```
 
 ![21](./Images/21.png)

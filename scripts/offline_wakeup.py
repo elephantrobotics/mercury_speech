@@ -1,23 +1,43 @@
-import serial
 import json
-import time
-import re
+import queue
+import struct
 import threading
 
+import serial
+from serial.tools.list_ports import comports
+
+
+def control_port(legacy_port):
+    ports = list(comports())
+
+    def hub(port):
+        return port.location.split(':')[0].rpartition('.')[0]
+
+    # The M2 exposes its audio port and WCH control bridge on the same USB hub.
+    hubs = {hub(p) for p in ports if (p.vid, p.pid) == (0x2208, 0x0001) and p.location}
+    if not hubs:
+        return legacy_port
+    controls = [p.device for p in ports if (p.vid, p.pid) == (0x1a86, 0x55d4)
+                and p.location and hub(p) in hubs]
+    if len(controls) != 1:
+        raise serial.SerialException("Could not identify one M2 control port; specify port explicitly.")
+    return controls[0]
+
+
 class OfflineWakeup:
-    def __init__(self, port='/dev/ttyACM4', baudrate=115200, timeout=1):
+    def __init__(self, port=None, baudrate=115200, timeout=1):
         """
         初始化 OfflineWakeup 类，用于通过串口通信实现离线唤醒功能。
 
-        :param port: 串口端口号，默认值为 '/dev/ttyACM4'
+        :param port: auto-detect the M2 control port, falling back to /dev/ttyACM4
         :param baudrate: 串口通信的波特率，默认值为 115200
         :param timeout: 串口通信的超时时间（秒），默认值为 1 秒
         """
-        self.port = port
+        self.port = control_port('/dev/ttyACM4') if port is None else port
         self.baudrate = baudrate
         self.timeout = timeout
         self.ser = None
-        self.buffer = ""
+        self.events = queue.Queue()
 
         # 初始化串口
         try:
@@ -31,8 +51,6 @@ class OfflineWakeup:
             )
             if self.ser.is_open:
                 print(f"Serial port {self.port} initialized successfully with baudrate {self.baudrate}.")        
-            self.wakeup_event = threading.Event()  # 用于通知主线程唤醒事件
-            self.wakeup_data = None  # 保存唤醒的数据
             self.running = True  # 控制线程的运行状态
             self.thread = threading.Thread(target=self._listen_serial) # 线程监听离线唤醒词
             self.thread.start()
@@ -44,57 +62,57 @@ class OfflineWakeup:
         """
         解析串口数据，寻找唤醒的 JSON 数据。
         """
+        buffer = bytearray()
         while self.running:
             try:
-                # 读取串口所有可用数据
-                byte_data = self.ser.read_all()
-                if byte_data:
-                    # 将字节数据解码为字符串，使用 errors='ignore' 忽略无效字节
-                    data = byte_data.decode('utf-8', errors='ignore')
-                    #print(f"Received raw data: {data}")  # 提示收到的数据
-                    self.buffer += data  # 将数据添加到缓冲区
-                    
-                    # 正则匹配完整的 JSON 结构
-                    match = re.search(r'{.*}', self.buffer)
-                    if match:
-                        json_str = match.group(0)
+                buffer.extend(self.ser.read(self.ser.in_waiting or 1))
+                while len(buffer) >= 7:
+                    start = buffer.find(b'\xa5\x01')
+                    if start < 0:
+                        del buffer[:-1]
+                        break
+                    del buffer[:start]
+                    if len(buffer) < 7:
+                        break
+                    kind, length, msg_id = struct.unpack_from('<BHH', buffer, 2)
+                    if length > 10232:
+                        del buffer[:1]
+                        continue
+                    end = 8 + length
+                    if len(buffer) < end:
+                        break
+                    if sum(buffer[:end]) & 0xff:
+                        del buffer[:1]
+                        continue
+                    payload = bytes(buffer[7:end - 1])
+                    del buffer[:end]
+                    if kind == 0x01 and payload == b'\xa5\x00\x00\x00':
+                        ack = struct.pack('<BBBHH', 0xa5, 1, 0xff, 4, msg_id) + payload
+                        self.ser.write(ack + bytes([(-sum(ack)) & 0xff]))
+                    elif kind == 0x04:
                         try:
-                            # 尝试将匹配到的字符串解析为JSON对象字典
-                            json_data = json.loads(json_str)
-
-                            # 检查JSON数据是否包含 "type": "aiui_event"
-                            if "type" in json_data and json_data["type"] == "aiui_event":
-                                # 触发唤醒事件
-                                #print(json.dumps(json_data, indent=4))  # 打印抓取的JSON数据
-                                self.wakeup_data = json_data  # 保存唤醒数据
-                                self.wakeup_event.set()  # 通知主线程
-                            self.buffer = ""  # 清空缓冲区
-                        
-                        except json.JSONDecodeError:
-                            pass
-
-                # 加一点延时避免高CPU占用
-                time.sleep(0.1)
+                            event = json.loads(payload.decode('utf-8'))
+                        except ValueError:
+                            continue
+                        if isinstance(event, dict) and event.get('type') == 'aiui_event':
+                            self.events.put(event)
             except serial.SerialException as e:
-                print(f"Error reading serial data: {e}")
-                break
-            except KeyboardInterrupt:
-                print("Stopped by user")
+                if self.running:
+                    print(f"Error reading serial data: {e}")
                 break
 
     def get_wakeup_info(self):
-        """
-        获取唤醒的信息，如果有新数据，则返回唤醒信息，并重置事件状态。
-        """
-        if self.wakeup_event.is_set():
-            self.wakeup_event.clear()  # 重置事件标志
-            return self.wakeup_data
-        return None
+        try:
+            return self.events.get_nowait()
+        except queue.Empty:
+            return None
 
     def close_serial(self):
         """
         关闭串口连接。
         """
         self.running = False
+        if self.thread.is_alive():
+            self.ser.cancel_read()
         self.thread.join()
         self.ser.close()
