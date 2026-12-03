@@ -1,8 +1,8 @@
 """Record both M240 audio outputs or compare saved files.
 
 From the mercury_speech project root on the Jetson:
-  python3 test/compare_pcm.py --record --seconds 6
-  python3 test/compare_pcm.py --record --seconds 8 --out-dir ~/Downloads/m240-take-01
+  python3 test/jetson/compare_pcm.py --record --seconds 6
+  python3 test/jetson/compare_pcm.py --record --seconds 8 --out-dir ~/Downloads/m240-take-01
 
 Capture writes raw.pcm (6 interleaved channels), denoised.pcm (mono) and dbfs.png.
 Both files are headerless S16_LE at 16000 Hz, cropped to the same host time window.
@@ -10,7 +10,7 @@ Speak or start playback after the Recording message. Capture uses PySerial,
 PyAudio and PulseAudio. Plotting uses NumPy and Matplotlib without a display.
 
 To plot existing files:
-  python3 test/compare_pcm.py raw.pcm denoised.pcm --rate 16000 --raw-channels 6 --raw-channel 1 --plot levels.png
+  python3 test/jetson/compare_pcm.py raw.pcm denoised.pcm --rate 16000 --raw-channels 6 --raw-channel 1 --plot levels.png
 For statistics, add --noise START END --speech START END (seconds on the raw file).
 --offset is denoised time minus raw time and affects only statistics. Plots show
 both files from sample zero. WAV headers take precedence over extensions.
@@ -90,9 +90,9 @@ def serial_messages(reader, pending):
 def capture(seconds):
     import select
     import pyaudio
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-    from serial_reader import SerialMessageReader as ControlReader
-    from serial_reader_virtual import SerialMessageReader as AudioReader
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+    from m240.serial_reader import SerialMessageReader as ControlReader
+    from m240.serial_reader_virtual import SerialMessageReader as AudioReader
 
     ports = Path("/dev/serial/by-id")
     control = ControlReader(str(only(ports.glob("*WCH*"), "M240 control port")))

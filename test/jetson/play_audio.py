@@ -1,14 +1,15 @@
 """Play an audio file on the Jetson's USB speaker."""
 
-# Run on the Jetson
-#   python3 play_audio.py
-#   python3 play_audio.py --file "你好水星-Huihui.wav" --count 3
+# Run from the project root on the Jetson:
+#   python3 test/jetson/play_audio.py
+#   python3 test/jetson/play_audio.py --file "test/audio/wake-Huihui.wav" --count 3
 
 import argparse
 from pathlib import Path
 import subprocess
 
-DEFAULT_AUDIO = Path(__file__).with_name("你好水星-Huihui.wav")
+AUDIO_DIR = Path(__file__).resolve().parents[1] / "audio"
+DEFAULT_AUDIO = AUDIO_DIR / "wake-Huihui.wav"
 SINK = "alsa_output.usb-C-Media_Electronics_Inc._USB_Audio_Device-00.analog-stereo"
 
 

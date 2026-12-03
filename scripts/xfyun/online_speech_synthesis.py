@@ -2,15 +2,7 @@
 #
 #   author: iflytek
 #
-#  本demo测试时运行的环境为：Windows + Python3.7
-#  本demo测试成功运行时所安装的第三方库及其版本如下：
-#   cffi==1.12.3
-#   gevent==1.4.0
-#   greenlet==0.4.15
-#   pycparser==2.19
-#   six==1.12.0
-#   websocket==0.2.1
-#   websocket-client==0.56.0
+# Install the cloud speech dependencies from requirements.txt.
 #   合成小语种需要传输小语种文本、使用小语种发音人vcn、tte=unicode以及修改文本编码方式
 #  错误码链接：https://www.xfyun.cn/document/error-code （code返回错误码时必看）
 # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
@@ -22,11 +14,10 @@ import hmac
 import json
 from urllib.parse import urlencode
 import time
-import ssl
+from tempfile import TemporaryDirectory
 from wsgiref.handlers import format_date_time
 from datetime import datetime
 from time import mktime
-import _thread as thread
 import os
 
 
@@ -54,13 +45,14 @@ class OnlineSpeechSynthesis(object):
 
     # 生成url
     def create_url(self):
-        url = 'wss://tts-api.xfyun.cn/v2/tts'
+        host = "tts-api.xfyun.cn"
+        url = f"wss://{host}/v2/tts"
         # 生成RFC1123格式的时间戳
         now = datetime.now()
         date = format_date_time(mktime(now.timetuple()))
 
         # 拼接字符串
-        signature_origin = "host: " + "ws-api.xfyun.cn" + "\n"
+        signature_origin = "host: " + host + "\n"
         signature_origin += "date: " + date + "\n"
         signature_origin += "GET " + "/v2/tts " + "HTTP/1.1"
         # 进行hmac-sha256进行加密
@@ -75,7 +67,7 @@ class OnlineSpeechSynthesis(object):
         v = {
             "authorization": authorization,
             "date": date,
-            "host": "ws-api.xfyun.cn"
+            "host": host
         }
         # 拼接鉴权参数，生成url
         url = url + '?' + urlencode(v)
@@ -85,75 +77,56 @@ class OnlineSpeechSynthesis(object):
         # print('websocket url :', url)
         return url
 
-def on_message(ws, message,pcm_file):
-    try:
-        message =json.loads(message)
-        code = message["code"]
-        sid = message["sid"]
-        audio = message["data"]["audio"]
-        audio = base64.b64decode(audio)
-        status = message["data"]["status"]
-        #print(message)
-        if status == 2:
-            print("ws is closed")
-            ws.close()
-        if code != 0:
-            errMsg = message["message"]
-            print("sid:%s call error:%s code is:%s" % (sid, errMsg, code))
-        else:
-
-            with open(pcm_file, 'ab') as f:
-                f.write(audio)
-
-    except Exception as e:
-        print("receive msg,but parse exception:", e)
-
-
-
-# 收到websocket错误的处理
-def on_error(ws, error):
-    print("### error:", error)
-
-
-# 收到websocket关闭的处理
-def on_close(ws):
-    print("### closed ###")
-
-# 收到websocket连接建立的处理
-def on_open(ws,wsParam,pcm_file):
-    def run(*args):
-        d = {"common": wsParam.CommonArgs,
-             "business": wsParam.BusinessArgs,
-             "data": wsParam.Data,
-             }
-        d = json.dumps(d)
-        #print("------>开始发送文本数据")
-        ws.send(d)
-        if os.path.exists(pcm_file): 
-            os.remove(pcm_file) #确保后续操作不会因为文件已存在而导致错误或覆盖问题
-
-    thread.start_new_thread(run, ())
-
-
 def run_speech_synthesis(APPID, APISecret, APIKey, Text, BusinessArgs,pcm_file='demo.pcm'):
     # 创建实例，并配置所需参数
     wsParam = OnlineSpeechSynthesis(APPID=APPID, APISecret=APISecret,
                                     APIKey=APIKey,
                                     Text=Text,
                                     BusinessArgs=BusinessArgs)
-    
+
     websocket.enableTrace(False) # 关闭 WebSocket 调试信息的输出
-    
+
     wsUrl = wsParam.create_url() # 生成 WebSocket 连接的 URL
 
-    # 创建 WebSocket 客户端应用，设置回调函数
-    ws = websocket.WebSocketApp(
-        wsUrl,                  # WebSocket 服务器的 URL
-        on_message=lambda ws, message: on_message(ws, message, pcm_file),  # 处理收到消息的回调函数
-        on_error=on_error,      # 处理错误的回调函数
-        on_close=on_close       # 处理连接关闭的回调函数
-    )      
-    
-    ws.on_open = lambda ws: on_open(ws, wsParam, pcm_file) # 连接打开时调用的回调函数
+    request = json.dumps({"common": wsParam.CommonArgs, "business": wsParam.BusinessArgs,
+                          "data": wsParam.Data})
+    complete = False
+    failure = None
 
-    ws.run_forever(sslopt={"cert_reqs": ssl.CERT_NONE}) # 启动 WebSocket 客户端，保持连接并处理消息
+    def fail(ws, error):
+        nonlocal failure
+        if not complete and failure is None:
+            failure = error
+        ws.close()
+
+    def send_text(ws):
+        try:
+            ws.send(request)
+        except Exception as exc:
+            fail(ws, exc)
+
+    def receive(ws, message):
+        nonlocal complete
+        try:
+            reply = json.loads(message)
+            if reply["code"] != 0:
+                raise RuntimeError("iFLYTEK synthesis error %s: %s" % (reply["code"], reply["message"]))
+            data = reply["data"]
+            output.write(base64.b64decode(data["audio"], validate=True))
+            if data["status"] == STATUS_LAST_FRAME:
+                complete = True
+                ws.close()
+        except (KeyError, TypeError, ValueError, RuntimeError, OSError) as exc:
+            fail(ws, exc)
+
+    # Stage beside the destination so a complete response can replace it atomically.
+    with TemporaryDirectory(dir=os.path.dirname(os.path.abspath(pcm_file))) as directory:
+        staged = os.path.join(directory, "reply.pcm")
+        with open(staged, "wb") as output:
+            ws = websocket.WebSocketApp(wsUrl, on_open=send_text, on_message=receive, on_error=fail)
+            ws.run_forever()
+            if failure is not None:
+                raise RuntimeError("Speech synthesis failed: %s" % failure)
+            if not complete or not output.tell():
+                raise RuntimeError("Speech synthesis ended without a complete audio response")
+        os.replace(staged, pcm_file)

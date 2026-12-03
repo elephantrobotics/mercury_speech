@@ -1,10 +1,10 @@
 ﻿# Run from the mercury_speech project root in Git Bash or PowerShell (Windows):
-#   powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./test/make_huihui_wav.ps1
-#   powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./test/make_huihui_wav.ps1 -Text "<Mandarin text>" -FileName "greeting.wav"
-# To say "你好" and save test/你好-Huihui.wav:
-#   powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./test/make_huihui_wav.ps1 -Text "你好"
-# Without -Text the script reads WAKEUP_KEYWORD from scripts/serial_reader.py.
-# The default output is test/<text>-Huihui.wav. An existing WAV with the same name is overwritten.
+#   powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./test/windows/make_huihui_wav.ps1
+#   powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./test/windows/make_huihui_wav.ps1 -Text "<Mandarin text>" -FileName "greeting.wav"
+# To say "你好" and save test/audio/hello-Huihui.wav:
+#   powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./test/windows/make_huihui_wav.ps1 -Text "你好" -FileName "hello-Huihui.wav"
+# Without -Text the script reads WAKEUP_KEYWORD and writes test/audio/wake-Huihui.wav by default.
+# Custom text gets a timestamped English filename unless -FileName is supplied.
 param(
     [ValidateNotNullOrEmpty()][string]$Text,
     [ValidateNotNullOrEmpty()][string]$FileName
@@ -16,20 +16,25 @@ $streamType = [Windows.Media.SpeechSynthesis.SpeechSynthesisStream, Windows.Medi
 $voice = $synthType::AllVoices | Where-Object { $_.Language -eq 'zh-CN' -and $_.DisplayName -eq 'Microsoft Huihui' }
 if (-not $voice) { throw 'Install the Windows Mandarin (zh-CN) Microsoft Huihui voice.' }
 
+$testDir = Split-Path $PSScriptRoot -Parent
 if (-not $PSBoundParameters.ContainsKey('Text')) {
-    $scripts = Join-Path (Split-Path $PSScriptRoot -Parent) 'scripts'
-    $raw = & python -B -c "import json, sys; sys.path.insert(0, sys.argv[1]); from serial_reader import WAKEUP_KEYWORD; print(json.dumps(WAKEUP_KEYWORD))" $scripts
+    $scripts = Join-Path (Split-Path $testDir -Parent) 'scripts'
+    $raw = & python -B -c "import json, sys; sys.path.insert(0, sys.argv[1]); from m240.serial_reader import WAKEUP_KEYWORD; print(json.dumps(WAKEUP_KEYWORD))" $scripts
     if ($LASTEXITCODE -ne 0) { throw 'Cannot read WAKEUP_KEYWORD (Python and pyserial required).' }
     $Text = $raw | ConvertFrom-Json
 }
 if ([string]::IsNullOrWhiteSpace($Text)) { throw 'Provide some text to speak.' }
-if (-not $PSBoundParameters.ContainsKey('FileName')) { $FileName = "$Text-Huihui.wav" }
-if ($FileName.IndexOfAny([IO.Path]::GetInvalidFileNameChars()) -ge 0 -or
+if (-not $PSBoundParameters.ContainsKey('FileName')) {
+    $FileName = if ($PSBoundParameters.ContainsKey('Text')) {
+        "speech-$(Get-Date -Format 'yyyyMMdd-HHmmssfff')-Huihui.wav"
+    } else { 'wake-Huihui.wav' }
+}
+if ($FileName -match '[^\x20-\x7E]' -or $FileName.IndexOfAny([IO.Path]::GetInvalidFileNameChars()) -ge 0 -or
     [IO.Path]::GetExtension($FileName) -ne '.wav' -or $FileName.Length -gt 255 -or
     $FileName -match '^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])\.') {
-    throw 'Use -FileName with a valid WAV filename, for example -FileName "greeting.wav".'
+    throw 'Use -FileName with an ASCII WAV filename, for example -FileName "greeting.wav".'
 }
-$target = Join-Path $PSScriptRoot $FileName
+$target = Join-Path (Join-Path $testDir 'audio') $FileName
 
 # PowerShell 5.1 needs the generic AsTask overload to await this WinRT operation.
 $asTask = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {

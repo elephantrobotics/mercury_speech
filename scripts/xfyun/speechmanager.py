@@ -1,7 +1,7 @@
 import json
-from offline_wakeup import OfflineWakeup, control_port
-from recording import Recording
-from pcm_player import PCMPlayer
+from m240.offline_wakeup import OfflineWakeup, control_port
+from .recording import Recording
+from .pcm_player import PCMPlayer
 
 class SpeechManager:
     def __init__(self,
@@ -49,7 +49,7 @@ class SpeechManager:
         :param AudioFile: 录音文件路径
         :return: 识别后的文本
         """
-        from online_speech_recognition import run_speech_recognition
+        from .online_speech_recognition import run_speech_recognition
 
         self.transcribed_text = run_speech_recognition(self.APPID, self.APISecret,
                                                        self.APIKey,
@@ -65,7 +65,7 @@ class SpeechManager:
         :param Text: 待合成的文本
         :param pcm_file: 合成后保存的文件名
         """
-        from online_speech_synthesis import run_speech_synthesis
+        from .online_speech_synthesis import run_speech_synthesis
 
         run_speech_synthesis(self.APPID,self.APISecret,
                              self.APIKey,

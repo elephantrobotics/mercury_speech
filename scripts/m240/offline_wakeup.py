@@ -7,7 +7,7 @@ import serial
 from serial.tools.list_ports import comports
 
 
-def control_port(legacy_port):
+def control_port(legacy_port=None):
     ports = list(comports())
 
     def hub(port):
@@ -15,7 +15,7 @@ def control_port(legacy_port):
 
     # The M2 exposes its audio port and WCH control bridge on the same USB hub.
     hubs = {hub(p) for p in ports if (p.vid, p.pid) == (0x2208, 0x0001) and p.location}
-    if not hubs:
+    if not hubs and legacy_port is not None:
         return legacy_port
     controls = [p.device for p in ports if (p.vid, p.pid) == (0x1a86, 0x55d4)
                 and p.location and hub(p) in hubs]

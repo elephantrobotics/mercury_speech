@@ -2,15 +2,7 @@
 #
 #   author: iflytek
 #
-#  本demo测试时运行的环境为：Windows + Python3.7
-#  本demo测试成功运行时所安装的第三方库及其版本如下，您可自行逐一或者复制到一个新的txt文件利用pip一次性安装：
-#   cffi==1.12.3
-#   gevent==1.4.0
-#   greenlet==0.4.15
-#   pycparser==2.19
-#   six==1.12.0
-#   websocket==0.2.1
-#   websocket-client==0.56.0
+# Install the cloud speech dependencies from requirements.txt.
 #
 #  语音听写流式 WebAPI 接口调用示例 接口文档（必看）：https://doc.xfyun.cn/rest_api/语音听写（流式版）.html
 #  webapi 听写服务参考帖子（必看）：http://bbs.xfyun.cn/forum.php?mod=viewthread&tid=38947&extra=
@@ -29,18 +21,16 @@ import hmac
 import json
 from urllib.parse import urlencode
 import time
-import ssl
+import wave
+from contextlib import ExitStack
 from wsgiref.handlers import format_date_time
 from datetime import datetime
 from time import mktime
-import _thread as thread
+from concurrent.futures import ThreadPoolExecutor
 
 STATUS_FIRST_FRAME = 0  # 第一帧的标识
 STATUS_CONTINUE_FRAME = 1  # 中间帧标识
 STATUS_LAST_FRAME = 2  # 最后一帧的标识
-
-# 全局变量用于存储消息数据
-message_data =  {}
 
 class OnlineSpeechRecognition(object):
     # 初始化
@@ -91,28 +81,16 @@ class OnlineSpeechRecognition(object):
 
 
 # 收到websocket消息的处理
-def on_message(ws, message):
-    global message_data
+def on_message(ws, message, parts):
     try:
-        code = json.loads(message)["code"]
-        sid = json.loads(message)["sid"]
-        if code != 0:
-            errMsg = json.loads(message)["message"]
-            print("sid:%s call error:%s code is:%s" % (sid, errMsg, code))
-
-        else:
-            data = json.loads(message)["data"]["result"]["ws"]
-            # print(json.loads(message))
-            result = ""
-            for i in data:
-                for w in i["cw"]:
-                    result += w["w"]
-            #print(result)
-            message_data["result"] += result
-            #print("sid:%s call success!,data is:%s" % (sid, json.dumps(data, ensure_ascii=False)))
-    except Exception as e:
-        print("receive msg,but parse exception:", e)
-
+        reply = json.loads(message)
+        if reply["code"] != 0:
+            print("sid:%s call error:%s code is:%s" % (reply["sid"], reply["message"], reply["code"]))
+            return
+        for words in reply["data"]["result"]["ws"]:
+            parts.extend(item["w"] for item in words["cw"])
+    except (KeyError, TypeError, ValueError) as exc:
+        print("Invalid recognition response:", exc)
 
 
 # 收到websocket错误的处理
@@ -121,57 +99,31 @@ def on_error(ws, error):
 
 
 # 收到websocket关闭的处理
-def on_close(ws,a,b):
+def on_close(ws, status=None, reason=None):
     print("### closed ###")
 
 
 # 收到websocket连接建立的处理
-def on_open(ws,wsParam):
-    global message_data
-    message_data = {"result": ""}   
-    def run(*args):
-        frameSize = 8000  # 每一帧的音频大小
-        intervel = 0.04  # 发送音频间隔(单位:s)
-        status = STATUS_FIRST_FRAME  # 音频的状态信息，标识音频是第一帧，还是中间帧、最后一帧
-
-        with open(wsParam.AudioFile, "rb") as fp:
-            while True:
-                buf = fp.read(frameSize)
-                # 文件结束
-                if not buf:
-                    status = STATUS_LAST_FRAME
-                # 第一帧处理
-                # 发送第一帧音频，带business 参数
-                # appid 必须带上，只需第一帧发送
-                if status == STATUS_FIRST_FRAME:
-
-                    d = {"common": wsParam.CommonArgs,
-                         "business": wsParam.BusinessArgs,
-                         "data": {"status": 0, "format": "audio/L16;rate=16000",
-                                  "audio": str(base64.b64encode(buf), 'utf-8'),
-                                  "encoding": "raw"}}
-                    d = json.dumps(d)
-                    ws.send(d)
-                    status = STATUS_CONTINUE_FRAME
-                # 中间帧处理
-                elif status == STATUS_CONTINUE_FRAME:
-                    d = {"data": {"status": 1, "format": "audio/L16;rate=16000",
-                                  "audio": str(base64.b64encode(buf), 'utf-8'),
-                                  "encoding": "raw"}}
-                    ws.send(json.dumps(d))
-                # 最后一帧处理
-                elif status == STATUS_LAST_FRAME:
-                    d = {"data": {"status": 2, "format": "audio/L16;rate=16000",
-                                  "audio": str(base64.b64encode(buf), 'utf-8'),
-                                  "encoding": "raw"}}
-                    ws.send(json.dumps(d))
-                    time.sleep(1)
-                    break
-                # 模拟音频采样间隔
-                time.sleep(intervel)
+def send_audio(ws, parameters, read_audio):
+    status = STATUS_FIRST_FRAME
+    try:
+        while True:
+            chunk = read_audio(8000)
+            if not chunk:
+                status = STATUS_LAST_FRAME
+            frame = {"data": {"status": status, "format": "audio/L16;rate=16000",
+                              "audio": base64.b64encode(chunk).decode("ascii"), "encoding": "raw"}}
+            if status == STATUS_FIRST_FRAME:
+                frame.update(common=parameters.CommonArgs, business=parameters.BusinessArgs)
+            ws.send(json.dumps(frame))
+            if status == STATUS_LAST_FRAME:
+                time.sleep(1)
+                break
+            status = STATUS_CONTINUE_FRAME
+            time.sleep(0.04)
+    finally:
         ws.close()
 
-    thread.start_new_thread(run, ())
 
 def run_speech_recognition(APPID, APISecret, APIKey,BusinessArgs,AudioFile,):
     time1 = datetime.now()
@@ -180,26 +132,42 @@ def run_speech_recognition(APPID, APISecret, APIKey,BusinessArgs,AudioFile,):
                                       APIKey=APIKey,
                                       BusinessArgs=BusinessArgs,
                                       AudioFile=AudioFile,)
-      
+
     websocket.enableTrace(False) # 关闭 WebSocket 调试信息的输出
 
     wsUrl = wsParam.create_url() # 生成 WebSocket 连接的 URL
 
     # 创建 WebSocket 客户端应用，设置回调函数
+    parts = []
     ws = websocket.WebSocketApp(
         wsUrl,                  # WebSocket 服务器的 URL
-        on_message=on_message,  # 处理收到消息的回调函数
+        on_message=lambda ws, message: on_message(ws, message, parts),  # 处理收到消息的回调函数
         on_error=on_error,      # 处理错误的回调函数
-        on_close=on_close       # 处理连接关闭的回调函数
+        on_close=on_close
     )
+    with ExitStack() as files:
+        audio = files.enter_context(open(AudioFile, "rb"))
+        header = audio.read(12)
+        audio.seek(0)
+        read_audio = audio.read
+        if header[:4] == b"RIFF" and header[8:] == b"WAVE":
+            wav = files.enter_context(wave.open(audio, "rb"))
+            if (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) != (16000, 1, 2):
+                raise ValueError("Recognition requires 16 kHz mono 16-bit PCM")
+            def read_audio(size):
+                return wav.readframes(size // 2)
+        with ThreadPoolExecutor(max_workers=1) as uploader:
+            sent = None
 
-    # 连接打开时调用的回调函数
-    ws.on_open = lambda ws: on_open(ws, wsParam)
+            def on_open(connection):
+                nonlocal sent
+                sent = uploader.submit(send_audio, connection, wsParam, read_audio)
 
-    # 启动 WebSocket 客户端，保持连接并处理消息
-    ws.run_forever(sslopt={"cert_reqs": ssl.CERT_NONE}) 
+            ws.on_open = on_open
+            ws.run_forever()
+            if sent is not None:
+                sent.result()
     time2 = datetime.now()
     print(time2-time1)
 
-    return message_data.get("result", "")
-    
+    return "".join(parts)

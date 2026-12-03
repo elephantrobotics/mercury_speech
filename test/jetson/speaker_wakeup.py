@@ -1,16 +1,16 @@
 """Play an offline test phrase on the Jetson and count matching M240 wake events."""
 
-# Run on the Jetson
-#   python3 speaker_wakeup.py
+# Run from the project root on the Jetson:
+#   python3 test/jetson/speaker_wakeup.py
 #
 # With the echo reference cable connected, play the phrase five times
-#   python3 speaker_wakeup.py --reference on --trials 5
+#   python3 test/jetson/speaker_wakeup.py --reference on --trials 5
 #
 # All arguments are optional
 #   zh-CN                 Positional language argument. Mandarin is the only supported language.
 #   --reference {off,on}  Record the physical cable state. Defaults to off (disconnected).
 #   --trials N            Play the WAV N times. Use a positive integer (default 3).
-#   --port PATH           M240 control serial port (default PORT below).
+#   --port PATH           Override automatic M240 control port detection.
 #   --sink NAME           PulseAudio output sink (default SINK below, the C-Media USB speaker).
 #   -h, --help            Show command-line help. It omits --reference and --trials.
 
@@ -22,13 +22,11 @@ import time
 import wave
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / "scripts"))
-from offline_wakeup import OfflineWakeup
-from serial_reader import SerialMessageReader, WAKEUP_KEYWORD
+from play_audio import DEFAULT_AUDIO, SINK
 
-PORT = "/dev/serial/by-id/usb-WCH.CN_USB_Single_Serial_0004-if00"
-SINK = "alsa_output.usb-C-Media_Electronics_Inc._USB_Audio_Device-00.analog-stereo"
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+from m240.offline_wakeup import OfflineWakeup, control_port
+from m240.serial_reader import SerialMessageReader, WAKEUP_KEYWORD
 
 
 def set_keyword(port, word):
@@ -124,18 +122,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("language", nargs="?", choices=("zh-CN",), help="Optional Mandarin locale")
     parser.add_argument("--reference", choices=("on", "off"), default="off", help=argparse.SUPPRESS)
-    parser.add_argument("--port", default=PORT)
+    parser.add_argument("--port", help="M240 control serial port (default: auto-detect)")
     parser.add_argument("--sink", default=SINK)
     parser.add_argument("--trials", type=int, default=3, help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.trials < 1:
         parser.error("--trials must be positive")
     word = WAKEUP_KEYWORD
-    wav = HERE / f"{word}-Huihui.wav"
+    wav = DEFAULT_AUDIO
     if not wav.is_file():
         parser.error(f"Missing Huihui test audio: {wav}")
-    set_keyword(args.port, word)
-    return run_trials(args.port, args.sink, wav, word, args.reference, args.trials)
+    port = control_port() if args.port is None else args.port
+    set_keyword(port, word)
+    return run_trials(port, args.sink, wav, word, args.reference, args.trials)
 
 
 if __name__ == "__main__":
