@@ -4,8 +4,10 @@
 
 | 方案 | 启动命令 | 唤醒后做什么 |
 | --- | --- | --- |
-| 科大讯飞在线语音 | `python3 scripts/online_dialogue.py` | 默认录音 4 秒并回放。使用云端听写和合成时，先配置下文的讯飞环境变量，再启用入口中的相应调用。 |
+| 科大讯飞在线语音 | `~/.local/share/mercury-speech/venv/bin/python scripts/online_dialogue.py` | 默认录音 4 秒并回放。使用云端听写和合成时，先配置下文的讯飞环境变量，再启用入口中的相应调用。 |
 | Jetson 本地对话 | `~/.local/share/mercury-speech/venv/bin/python -u scripts/offline_dialogue.py` | 读取 M240 降噪语音，判断句尾，在本机听写、生成和播放回答，并保存 16 kHz 单声道 PCM。首次部署见[离线对话说明](OFFLINE_DIALOGUE.md)。 |
+
+首次安装请选择[科大讯飞在线部署](#科大讯飞在线部署)或[Jetson 离线部署](OFFLINE_DIALOGUE.md)。两个入口共用 uv 管理的 Python 3.10 环境，可先装其中一套，后续追加另一套依赖。
 
 ## scripts 目录结构
 
@@ -95,32 +97,57 @@ SpeechManager 类用于管理语音相关的功能，包括语音唤醒、在线
 - baudrate: 串口的波特率 (默认值为 115200)，用于离线唤醒的串口通信。
 ```
 
-# 环境搭建
+## 科大讯飞在线部署
 
-1.拉取代码
+在 Jetson 桌面终端以普通用户运行。首次安装需要联网。下面默认仓库在 `~/mercury_speech`，已有其他位置的仓库请修改 `PROJECT`。仅安装系统包时需要 sudo。
 
-```
-mkdir -p ~/Downloads
-git clone https://github.com/elephantrobotics/mercury_speech.git ~/Downloads/mercury_speech
+```bash
+set -eo pipefail
+sudo apt-get update
+sudo apt-get install -y ca-certificates curl git build-essential portaudio19-dev
+PROJECT="$HOME/mercury_speech"
+if [ ! -d "$PROJECT" ]; then
+  git clone https://github.com/elephantrobotics/mercury_speech.git "$PROJECT"
+fi
+cd "$PROJECT"
+test -f requirements.txt
 ```
 
-2.终端输入下面指令，安装依赖的文件
+生产网络访问 PyPI 较慢时，可在安装依赖前执行 `export UV_DEFAULT_INDEX=https://pypi.tuna.tsinghua.edu.cn/simple`；新终端会恢复默认配置。
 
-```
-sudo apt-get install portaudio19-dev python3-dev
+如果目标目录已经有 Python 3.8 环境，请先核对 `~/.local/share/mercury-speech/venv/bin/python -V`，退出占用它的程序后，将该 venv 移至未占用的备份路径，再运行下列命令。
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+if ! command -v uv >/dev/null; then
+  curl -fsSL --retry 3 https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 sh
+fi
+uv --version
+ROOT="$HOME/.local/share/mercury-speech"
+PY="$ROOT/venv/bin/python"
+mkdir -p "$ROOT"
+if [ ! -e "$ROOT/venv" ]; then
+  uv venv --managed-python --python 3.10 "$ROOT/venv"
+fi
+"$PY" -c 'import sys; print(sys.executable, sys.version); assert sys.version_info[:2] == (3, 10), "Expected Python 3.10"'
+uv pip install --python "$PY" -r requirements.txt
+uv pip check --python "$PY"
+"$PY" -c 'import pyaudio, serial, websocket; print("Online dependencies OK")'
+"$PY" scripts/online_dialogue.py --help
 ```
 
-```
-cd ~/Downloads/mercury_speech
-pip install -r requirements.txt
-```
+检查控制串口时可运行 `PYTHONPATH=scripts "$PY" -c 'from m240.offline_wakeup import control_port; print(control_port())'`。若该设备为 `root:dialout`、当前用户无读写权限，请执行 `sudo usermod -aG dialout "$USER"`，完整注销并重新登录后再启动。
+
+默认入口做录音和回放。使用云端功能时，按[代码示例](#代码示例)设置自己应用的讯飞凭据并启用相应调用。下次从仓库根目录用页首的解释器路径启动。[uv 安装说明](https://docs.astral.sh/uv/getting-started/installation/)
 
 ## 新版 M240 双路录音测试
 
-Jetson 需要 PyAudio、PySerial、PulseAudio、NumPy 和 Matplotlib。在项目根目录运行：
+完成在线部署后，需要对比两路 PCM 时，在同一终端安装采集和绘图工具。
 
 ```bash
-python3 test/jetson/compare_pcm.py --record --seconds 7
+sudo apt-get install -y pulseaudio-utils psmisc
+uv pip install --python "$PY" "numpy==1.26.4" matplotlib
+"$PY" test/jetson/compare_pcm.py --record --seconds 7
 ```
 
 看到 `Recording` 后说话。脚本会在 `~/Downloads/` 下新建目录，保存六通道原始录音 `raw.pcm`、单声道 UAC 录音 `denoised.pcm` 和电平对比图 `dbfs.png`。两份 PCM 均为 16 kHz、16 位小端裸数据。播放、唤醒和离线对话等测试命令见 [M240 测试速查](test/README.md)。
@@ -135,7 +162,7 @@ python3 test/jetson/compare_pcm.py --record --seconds 7
 
 ![20](./Images/20.png)
 
-2.在项目根目录以普通用户运行 `python3 scripts/online_dialogue.py`。手动指定时，例如已确认控制口是 `/dev/ttyACM0`，运行 `python3 scripts/online_dialogue.py --port /dev/ttyACM0`。
+2.在项目根目录以普通用户运行 `~/.local/share/mercury-speech/venv/bin/python scripts/online_dialogue.py`。手动指定时，例如已确认控制口是 `/dev/ttyACM0`，运行 `~/.local/share/mercury-speech/venv/bin/python scripts/online_dialogue.py --port /dev/ttyACM0`。
 
 3.默认的唤醒、录音和回放可以直接运行。启用云端听写或合成时，在运行脚本的 Jetson 终端设置讯飞应用凭据。例如在 Bash 中逐项输入，值不会写入命令历史。
 
@@ -210,7 +237,7 @@ if __name__ == "__main__":
 # 运行效果
 
 ```
-python3 scripts/online_dialogue.py
+~/.local/share/mercury-speech/venv/bin/python scripts/online_dialogue.py
 ```
 
 ![21](./Images/21.png)
@@ -254,4 +281,3 @@ python3 scripts/online_dialogue.py
 - 获取唤醒的信息，如果有新数据，则返回唤醒信息，并重置事件状态。
 
 ​    return: 返回唤醒信息
-
