@@ -1,1 +1,0 @@
-"""Hardware-independent regression tests."""
