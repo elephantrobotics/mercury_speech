@@ -16,20 +16,25 @@ class Recording:
             raise ValueError("Recording duration must be between 0 and 60 seconds.")
 
         frames = []
-        remaining = round(TIME * self.framerate)
+        total_frames = round(TIME * self.framerate)
+        remaining = total_frames
+        next_second = 1
         pa = PyAudio()
         try:
             with closing(pa.open(format=paInt16, channels=self.channels, rate=self.framerate,
                                  input=True, frames_per_buffer=self.NUM_SAMPLES)) as stream:
-                print("Recording...", flush=True)
+                print(f"Recording started ({TIME:g} s)", flush=True)
                 while remaining:
                     count = min(self.NUM_SAMPLES, remaining)
                     frames.append(stream.read(count))
                     remaining -= count
+                    if remaining and total_frames - remaining >= next_second * self.framerate:
+                        print(f"Recording: {next_second}/{TIME:g} s", flush=True)
+                        next_second += 1
         finally:
             pa.terminate()
 
         with wave.open(str(pcm_file), "wb") as wav:
             wav.setparams((self.channels, self.sampwidth, self.framerate, 0, "NONE", "not compressed"))
             wav.writeframes(b"".join(frames))
-        print(f"Recording saved to {pcm_file}")
+        print(f"Recording complete ({total_frames / self.framerate:g} s). Saved to {pcm_file}", flush=True)

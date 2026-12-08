@@ -49,8 +49,6 @@ class OfflineWakeup:
                 stopbits=serial.STOPBITS_ONE,   # 停止位 1
                 timeout=self.timeout            # 读取超时时间
             )
-            if self.ser.is_open:
-                print(f"Serial port {self.port} initialized successfully with baudrate {self.baudrate}.")        
             self.running = True  # 控制线程的运行状态
             self.thread = threading.Thread(target=self._listen_serial) # 线程监听离线唤醒词
             self.thread.start()

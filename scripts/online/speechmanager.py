@@ -5,6 +5,18 @@ from .pcm_player import PCMPlayer
 from .recording import Recording
 
 
+def wake_parameters(content):
+    """Read the board's ivw object without changing the original event."""
+    info = content.get("info")
+    if isinstance(info, str):
+        try:
+            info = json.loads(info)
+        except ValueError:
+            return {}
+    ivw = info.get("ivw") if isinstance(info, dict) else None
+    return ivw if isinstance(ivw, dict) else {}
+
+
 class SpeechManager:
     def __init__(self, port=None, baudrate=115200):
         self.recording = Recording()
@@ -25,14 +37,7 @@ class SpeechManager:
 
         result = content.get("result")
         if not isinstance(result, str) or not result.strip():
-            info = content.get("info")
-            if isinstance(info, str):
-                try:
-                    info = json.loads(info)
-                except ValueError:
-                    info = None
-            ivw = info.get("ivw") if isinstance(info, dict) else None
-            keyword = ivw.get("keyword") if isinstance(ivw, dict) else None
+            keyword = wake_parameters(content).get("keyword", content.get("keyword"))
             content["result"] = keyword if isinstance(keyword, str) and keyword.strip() else None
         return event
 

@@ -1,50 +1,37 @@
 # Mercury Speech
 
-M240 在板端识别唤醒词。Jetson 从控制串口收到唤醒事件，打印板子实际识别的词，然后从默认录音设备采集 4 秒，保存为当前目录的 `recording.wav` 并从默认扬声器回放。每次成功录音都会覆盖上一次的文件。运行这三个功能无需联网或配置讯飞密钥。
+M240 在板端识别唤醒词。Jetson 从控制串口收到唤醒事件，打印板子实际识别的词，然后从默认录音设备采集 4 秒，保存为当前目录的 `recording.wav` 并从默认扬声器回放。每次成功录音都会覆盖上一次的文件。
 
 ## 在 Jetson 上安装
 
-以下命令适用于 JetPack 5.1.5。从普通用户的终端安装 PortAudio 和编译工具，再用 uv 创建 Python 3.10 环境。
+在 JetPack 5.1.5 上，首次部署先获取仓库。已有仓库可跳过克隆，直接进入 `main` 分支的项目目录。
 
 ```bash
-sudo apt-get update
-sudo apt-get install -y ca-certificates curl git build-essential portaudio19-dev
 git clone --branch main https://github.com/elephantrobotics/mercury_speech.git ~/mercury_speech
 cd ~/mercury_speech
 ```
 
-已有仓库可以直接进入项目目录，运行 `git status -sb` 确认位于 `main`。继续在同一终端执行：
+以普通用户运行安装脚本。脚本通过 `sudo` 安装 PortAudio 和编译工具，然后用 uv 在项目目录创建 Python 3.10 环境 `.venv`，安装依赖并检查入口。
 
 ```bash
-export PATH="$HOME/.local/bin:$PATH"
-if ! command -v uv >/dev/null; then
-  curl -fsSL --retry 3 https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 sh
-fi
-ROOT="$HOME/.local/share/mercury-speech"
-PY="$ROOT/venv/bin/python"
-mkdir -p "$ROOT"
-if [ ! -e "$ROOT/venv" ]; then
-  uv venv --managed-python --python 3.10 "$ROOT/venv"
-fi
-"$PY" -c 'import sys; print(sys.version); assert sys.version_info[:2] == (3, 10)' &&
-  uv pip install --python "$PY" -r requirements.txt &&
-  uv pip check --python "$PY" &&
-  "$PY" scripts/online_dialogue.py --help
+bash setup.sh
 ```
 
-如果上述版本检查显示已有环境是 Python 3.8，请先退出使用该环境的程序，将 `$ROOT/venv` 移至空闲的备份路径，再重新执行创建环境的步骤。
+
 
 ## 唤醒、录音和回放
 
-1. 将 M240 通过转接板接入 Jetson。核心板 C 口负责上报唤醒事件，B 口的 USB 音频设备（UAC）提供降噪语音。在 Jetson 的声音设置里，将 M240 选为默认输入，将实际连接扬声器的声卡选为默认输出。串口自动识别与声卡选择是两项独立设置。
-2. 在仓库根目录运行下面的命令。新版 M240 会按 USB 拓扑自动匹配控制串口。若连接多块板或使用旧板，可手动指定实际的控制串口。
-3. 对着麦克风说板上已配置的唤醒词，例如「你好水星」。看到 `Recording...` 后说一句话，4 秒后会听到刚才的录音。按 Ctrl+C 退出。
+![](./Images/8.png)
+
+1. 确保系统Input Device将Analog Input-ListenGo Circular 6-Microphone选为默认输入。
+2. 在仓库根目录运行下面的命令。`uv run python` 会使用项目的 `.venv`，无需手动激活环境。
+3. 对着麦克风说板上已配置的唤醒词，例如「你好水星」。终端会显示唤醒词及板子上报的方位角、波束和得分。看到 `Recording started` 后说话，每秒会以英文显示录音进度。`Recording complete` 表示文件已保存，`Playback complete` 表示回放结束。按 Ctrl+C 退出。
 
 ```bash
-~/.local/share/mercury-speech/venv/bin/python scripts/online_dialogue.py
+uv run python scripts/online_dialogue.py
 
 # Use the actual control port if manual selection is needed.
-~/.local/share/mercury-speech/venv/bin/python scripts/online_dialogue.py --port /dev/ttyACM0
+uv run python scripts/online_dialogue.py --port /dev/ttyACM0
 ```
 
 遇到串口权限问题时，先用 `ls -l /dev/serial/by-id/` 确认设备，再用 `ls -lL` 查看目标权限。如果设备属于 `dialout`，执行 `sudo usermod -aG dialout "$USER"` 后注销并重新登录。调试握手时请先关闭占用同一串口的程序。[控制口握手示例](Images/20.png)
@@ -70,6 +57,6 @@ scripts/
 │   └── pcm_player.py            播放 WAV 或裸 PCM
 └── m240/
     ├── offline_wakeup.py        板端唤醒事件、控制串口识别及握手
-    ├── serial_reader.py         供应商控制串口例程
-    └── serial_reader_virtual.py 供应商原始音频虚拟串口例程
+    ├── serial_reader.py         串口例程
+    └── serial_reader_virtual.py 原始音频虚拟串口例程
 ```

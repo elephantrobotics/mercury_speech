@@ -11,6 +11,7 @@ class PCMPlayer:
 
     def play(self, filename):
         with open(filename, 'rb') as source:
+            print(f"Playback started: {filename}", flush=True)
             header = source.read(12)
             source.seek(0)
             if header[:4] == b'RIFF' and header[8:12] == b'WAVE':
@@ -20,7 +21,7 @@ class PCMPlayer:
             else:
                 self._play_stream(source.read, 1024 * self.channels * self.sampwidth,
                                   self.framerate, self.channels, self.sampwidth)
-        print(f"Playback finished for file: {filename}")
+        print(f"Playback complete: {filename}", flush=True)
 
     def _play_stream(self, read, block_size, rate, channels, width):
         pa = pyaudio.PyAudio()
